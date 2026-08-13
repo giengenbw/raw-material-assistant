@@ -1,0 +1,141 @@
+materials:
+  copper:
+    names: {zh: "铜", en: "Copper", de: "Kupfer"}
+    category: metal
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.45
+    default_pass_through_factor: 0.75
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  aluminium:
+    names: {zh: "铝", en: "Aluminium", de: "Aluminium"}
+    category: metal
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.4
+    default_pass_through_factor: 0.7
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  steel:
+    names: {zh: "钢", en: "Steel", de: "Stahl"}
+    category: metal
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.35
+    default_pass_through_factor: 0.6
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  stainless_steel:
+    names: {zh: "不锈钢", en: "Stainless steel", de: "Edelstahl"}
+    category: metal
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.4
+    default_pass_through_factor: 0.6
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  nickel:
+    names: {zh: "镍", en: "Nickel", de: "Nickel"}
+    category: metal
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.4
+    default_pass_through_factor: 0.65
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  zinc:
+    names: {zh: "锌", en: "Zinc", de: "Zink"}
+    category: metal
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.35
+    default_pass_through_factor: 0.65
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  polypropylene:
+    names: {zh: "聚丙烯", en: "Polypropylene", de: "Polypropylen"}
+    category: plastic
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.5
+    default_pass_through_factor: 0.7
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  polyethylene:
+    names: {zh: "聚乙烯", en: "Polyethylene", de: "Polyethylen"}
+    category: plastic
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.5
+    default_pass_through_factor: 0.7
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  pvc:
+    names: {zh: "聚氯乙烯", en: "PVC", de: "PVC"}
+    category: plastic
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.5
+    default_pass_through_factor: 0.7
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
+  abs:
+    names: {zh: "ABS", en: "ABS", de: "ABS"}
+    category: plastic
+    source: akshare
+    instrument_code: null
+    exchange: null
+    currency: null
+    unit: null
+    is_direct_indicator: false
+    proxy_indicators: []
+    default_raw_material_share: 0.5
+    default_pass_through_factor: 0.65
+    update_frequency: daily
+    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."

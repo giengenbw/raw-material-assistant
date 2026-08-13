@@ -1,0 +1,21 @@
+suppliers:
+  SUPPLIER_ID:
+    supplier_name: Example Supplier
+    supplier_number: SUPPLIER_ID
+    parts:
+      - part_number: PART-001
+        part_description: Example part
+        annual_quantity: 10000
+        current_unit_price: 10.0
+        currency: EUR
+        material_type: copper
+        part_weight_kg: null
+        scrap_rate: 0.05
+        raw_material_share: 0.40
+        conversion_cost_share: 0.35
+        logistics_share: 0.10
+        other_cost_share: 0.15
+        agreed_index: null
+        baseline_date: null
+        baseline_index_value: null
+        pass_through_factor: 0.70

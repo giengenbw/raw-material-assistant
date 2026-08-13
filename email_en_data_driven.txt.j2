@@ -1,0 +1,19 @@
+"""Non-audit purchasing cost scenarios."""
+from raw_material_assistant.models import CalculationError, CostInput
+def share_based(item: CostInput, material_change: float, factors: dict) -> dict:
+    if item.raw_material_share is None: raise CalculationError('raw_material_share is required for share mode')
+    theoretical=item.raw_material_share*material_change*item.pass_through_factor
+    return _scenarios(item,theoretical,factors,'share-based')
+def weight_based(item: CostInput, material_change_per_kg: float, factors: dict) -> dict:
+    if item.part_weight_kg is None: raise CalculationError('part_weight_kg is required for weight mode')
+    saving=item.part_weight_kg*max(0,-material_change_per_kg)*(1+item.scrap_rate)*item.pass_through_factor
+    effect=-saving/item.current_unit_price
+    out=_scenarios(item,effect,factors,'weight-based'); out['theoretical_material_saving_per_part']=saving
+    return out
+def _scenarios(item, effect, factors, mode):
+    targets={k:max(0,-effect)*factors[k] for k in ('conservative','base','aggressive')}
+    return {'mode':mode,'theoretical_unit_price_effect':effect,'targets':targets,
+            'saving_per_part':{k:item.current_unit_price*v for k,v in targets.items()},
+            'annual_saving':{k:item.current_unit_price*v*item.annual_quantity for k,v in targets.items()},
+            'assumptions':['Market prices are indicators, not confirmed supplier purchase costs.','Non-material cost elements are not assumed to move with the index.'],
+            'warning':'Negotiation reference only; not an audit or contractual price conclusion.'}

@@ -1,0 +1,7 @@
+SUBJECT: Open-book cost review for {{ part_numbers|join(', ') }}
+---
+Hello {{ recipient_name }},
+
+The currently available evidence for {{ material_name }} from {{ observation_start }} to {{ observation_end }} is insufficient to support a robust reduction claim. {{ evidence_summary }}
+
+Please provide an open-book cost review covering material, energy, labor, logistics, FX and inventory, and state whether a price adjustment is possible.

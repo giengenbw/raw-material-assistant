@@ -1,0 +1,10 @@
+"""Structured negotiation guidance."""
+def build_advice(trend: dict, cost: dict | None, effective_date: str | None=None) -> dict:
+    confidence='low' if trend.get('data_completeness',0)<0.85 or trend.get('trend_direction')=='insufficient_data' else 'medium'
+    return {'observation_period':[trend.get('observation_start'),trend.get('observation_end')], 'market_direction':trend.get('trend_direction'),
+      'evidence':[f"3M change: {trend.get('change_3m')}",f"Latest: {trend.get('latest')}"],
+      'possible_supplier_cost_effect':None if not cost else cost.get('theoretical_unit_price_effect'),
+      'suggested_reduction_range':None if not cost else [cost['targets']['conservative'],cost['targets']['aggressive']],
+      'suggested_effective_date':effective_date,'request_cost_breakdown':['material grade and index','purchase timing and inventory','energy','labor','logistics','FX','conversion margin'],
+      'counterarguments':{'energy':'Request quantified period comparison.','labor':'Separate verified labor change from material movement.','freight':'Review lane-specific evidence.','fx':'Recalculate using agreed FX rule.','high_price_inventory':'Ask for inventory coverage and purchase dates.','small_material_share':'Use open-book share verification.','contract_timing':'Apply the agreed adjustment clause and next review date.','historic_under-recovery':'Reconcile prior index pass-through symmetrically.','grade_mismatch':'Use the agreed grade-specific index or a documented proxy.'},
+      'confidence':confidence,'missing_information':['actual material share','grade/index match','supplier purchase timing']}

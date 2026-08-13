@@ -1,0 +1,14 @@
+"""Volume-led back-adjusted continuous contract construction."""
+import pandas as pd
+from raw_material_assistant.models import DataValidationError
+def build_continuous(df: pd.DataFrame, selector: str='volume'):
+    required={'trade_date','contract','close',selector}
+    if not required.issubset(df.columns): raise DataValidationError(f'Missing continuous-contract fields: {sorted(required-set(df.columns))}')
+    x=df.sort_values(['trade_date',selector],ascending=[True,False]).groupby('trade_date',as_index=False).first().sort_values('trade_date')
+    rolls=[]; adjusted=[]; offset=0.0; prev_contract=None; prev_adjusted=None
+    for row in x.itertuples():
+        if prev_contract is not None and row.contract!=prev_contract:
+            gap=row.close-(prev_adjusted-offset); offset-=gap; rolls.append({'roll_date':row.trade_date,'old_contract':prev_contract,'new_contract':row.contract,'gap':gap})
+        value=row.close+offset; adjusted.append(value); prev_adjusted=value; prev_contract=row.contract
+    x['raw_close']=x['close']; x['close']=adjusted; x['is_continuous_contract']=True; x['construction_method']=f'{selector}-selected, additive back-adjusted'
+    return x,rolls

@@ -1,0 +1,7 @@
+SUBJECT: Data-based price review for {{ part_numbers|join(', ') }}
+---
+Hello {{ recipient_name }},
+
+Our analysis of {{ material_name }} covers {{ observation_start }} to {{ observation_end }}. {{ evidence_summary }} The model indicates a possible part-price effect of {{ '%.2f%%'|format(estimated_cost_effect*100) if estimated_cost_effect is not none else 'an amount not yet robustly quantified' }}. Market movement and part-price effect were assessed separately.
+
+Please review a reduction of {{ '%.2f%%'|format(requested_reduction*100) if requested_reduction is not none else 'a verifiable amount' }} from {{ requested_effective_date or 'the next feasible date' }} and respond by {{ response_deadline or 'the agreed deadline' }}.

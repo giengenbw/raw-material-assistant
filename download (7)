@@ -1,0 +1,7 @@
+SUBJECT: Joint cost-base review for {{ part_numbers|join(', ') }}
+---
+Hello {{ recipient_name }},
+
+We reviewed the relevant market indicator for {{ material_name }} from {{ observation_start }} to {{ observation_end }}. {{ evidence_summary }}
+
+Because a market indicator does not automatically equal your actual purchasing cost, we would like to review the cost base transparently. Please advise what price adjustment is possible and provide a verifiable cost bridge if no reduction can be offered.

@@ -1,0 +1,14 @@
+"""German/English email drafts. Never sends mail."""
+from pathlib import Path
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from raw_material_assistant.models import EmailInput
+class EmailService:
+    def __init__(self):
+        self.env=Environment(loader=FileSystemLoader(Path(__file__).parents[1]/'templates'),undefined=StrictUndefined,autoescape=False)
+    def generate(self, data: EmailInput, language: str, tone: str) -> dict:
+        if language not in {'de','en'}: raise ValueError('language must be de or en')
+        strength='open_book' if data.confidence_level.lower()=='low' else tone
+        template=self.env.get_template(f'email_{language}_{strength}.txt.j2')
+        text=template.render(**data.model_dump())
+        subject,body=text.split('\n---\n',1)
+        return {'subject':subject.removeprefix('SUBJECT:').strip(),'body':body.strip(),'review_required':True}

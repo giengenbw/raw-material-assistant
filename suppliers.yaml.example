@@ -1,0 +1,12 @@
+trend_thresholds:
+  strong_decrease: -0.10
+  moderate_decrease: -0.03
+  moderate_increase: 0.03
+  strong_increase: 0.10
+negotiation_factors:
+  conservative: 0.50
+  base: 0.70
+  aggressive: 0.90
+quality:
+  minimum_completeness: 0.85
+  outlier_zscore: 6.0
