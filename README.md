@@ -1,1512 +1,279 @@
-# Raw Material Price Intelligence & Supplier Negotiation Assistant
+# Raw Material Price Intelligence
 
-中文名称：**原材料价格分析与供应商降价谈判助手**
+Internal assistant for metal and plastics market indicators, part-price scenarios, and supplier negotiation drafts. This checkout is not a runnable package.
 
-这是一个面向采购人员的 Python 应用，用于获取和分析金属、塑料相关期货或市场指标，评估原材料价格变化对供应商零件价格的潜在影响，并生成德语或英语供应商价格审查邮件草稿。
+## English
 
-项目默认使用 **AKShare** 获取期货数据，同时支持导入用户自己的 CSV 或 Excel 数据。系统不会自动发送邮件，不会执行交易，也不会把市场价格变化直接等同于供应商的实际采购成本。
+### Overview
 
----
+The source describes a local purchasing tool. It fetches or imports price series, computes trading-date trends, estimates a part-price effect from a material share or a weight, and renders German or English email drafts. It does not send mail, place orders, or treat a futures price as the supplier's purchase cost.
 
-## 1. 项目能够做什么
+`logging_config.py` sets `__version__ = "0.1.0"`. There is no `LICENSE` file. There is no usable dependency manifest: `requirements.txt` and `pyproject.toml` currently hold email text, not package metadata.
 
-本项目支持以下核心功能：
+The files in this directory are a flat, misnamed dump. Modules import `raw_material_assistant`, `config/materials.yaml`, `config/settings.yaml`, and `templates/email_{language}_{tone}.txt.j2`. That layout is not what is on disk. Do not follow an older README that assumes `src/raw_material_assistant`, `streamlit run`, or `python -m raw_material_assistant.main`.
 
-- 通过 AKShare 发现可用的期货品种和合约信息
-- 通过 AKShare 获取已验证合约或连续合约的历史价格
-- 导入采购人员自己的 CSV 或 Excel 市场数据
-- 清洗重复记录、无效日期和异常价格
-- 统一日期、币种、单位和数据来源字段
-- 计算 5、20、60、120、250 个交易日移动平均线
-- 计算最近 1、3、6、12 个月和年初至今变化率
-- 计算近期高点、低点、高低点距离和波动率
-- 判断价格处于上涨、下跌或稳定趋势
-- 通过材料成本占比法估算零件价格影响
-- 通过材料重量法估算每件材料节省
-- 输出保守、基准和进取三档谈判目标
-- 生成合作型、数据型和坚定型德语或英语邮件
-- 在证据不足时自动生成 Open-Book Cost Review 邮件
-- 生成 Plotly 价格趋势图和涨跌幅图
-- 导出包含多个工作表的 Excel 报告
-- 通过 Streamlit 提供图形化操作界面
-- 通过命令行执行配置检查、品种发现、行情下载和分析
+### What it does
 
----
+The behaviours below are what the source text implements. The path is the file that currently contains that text, not the import name the code expects.
 
-## 2. 重要免责声明
+Price access:
 
-在使用项目之前，请理解以下限制：
+- `excel_report.py` defines `BasePriceDataSource` (`test_connection`, `list_available_instruments`, `fetch_daily_prices`, `get_source_metadata`).
+- `charts.py` is `AKSharePriceDataSource`. It calls AKShare `futures_rule`, then tries `futures_main_sina` and, if needed, `futures_zh_daily_sina`. Empty or failed calls raise `DataSourceError`. History from `futures_main_sina` is marked `is_continuous_contract`. The adapter does not invent instruments or missing fields.
+- `summary_report.py` is `CSVPriceDataSource` for `.csv`, `.xlsx`, and `.xlsm`. Required columns are `instrument_code`, `trade_date`, and `close`.
+- `__init__ (5).py` is a sequential fallback. If every source fails, it raises; it does not fabricate prices.
+- `test_akshare_source.py` is `PriceService`, which normalises the fetched frame.
 
-1. 期货价格或市场指数不等于供应商的实际采购成本。
-2. 供应商成本还可能受到材料牌号、采购时间、库存、套期保值、汇率、加工费、能源、人工、物流和利润等因素影响。
-3. 项目输出仅用于采购谈判准备，不是审计结论、合同价格结论或法律意见。
-4. 项目不会自动发送供应商邮件。所有邮件必须由采购人员审核后手动发送。
-5. 项目不执行自动交易、投资交易或金融决策。
-6. AKShare 是数据接口工具。正式使用数据前，应核对接口对应的原始来源、合约、单位、币种和许可条件。
-7. 如果没有真实数据，系统不会自动生成看似真实的行情数据。
-8. 即使启用 `DEMO_MODE=true`，模拟数据也必须明确标记为“模拟数据 / DEMO DATA”。
+Cleaning and trend (`streamlit_app.py` is the normaliser, not a UI; `test_contract_roll.py` is `analyze_trend`):
 
----
+- Dates are parsed, duplicate `(instrument_code, trade_date)` rows keep the last row, and `close` must be present and positive.
+- `convert_currency` and `convert_unit` keep the original price, currency or unit, rate or factor, rate date, and rate source.
+- Moving averages: 5, 20, 60, 120, 250 observations when enough rows exist.
+- Changes for 1, 3, 6, and 12 months, plus year-to-date, use the last close on or before the target date. They do not assume one month equals 30 rows.
+- Also computed: recent high and low over `lookback_days` (default 365), distance from those points, and 20- and 60-observation volatility scaled by `sqrt(252)`.
+- Direction uses the 3-month change, or the 1-month change if the 3-month value is missing. With the thresholds stored in `suppliers.yaml.example`: `strong_decrease` at or below -0.10, `moderate_decrease` at or below -0.03, `stable` below 0.03, `moderate_increase` below 0.10, otherwise `strong_increase`. Fewer than two closes raises `InsufficientDataError`.
 
-## 3. 项目目录
+Cost and negotiation (`email_en_data_driven.txt.j2` and `email_en_open_book.txt.j2` hold this code):
 
 ```text
-raw-material-assistant/
-├── README.md
-├── pyproject.toml
-├── requirements.txt
-├── .env.example
-├── .gitignore
-├── config/
-│   ├── materials.yaml
-│   ├── suppliers.yaml.example
-│   └── settings.yaml
-├── data/
-│   ├── raw/
-│   ├── processed/
-│   └── exports/
-├── src/
-│   └── raw_material_assistant/
-│       ├── __init__.py
-│       ├── main.py
-│       ├── config.py
-│       ├── models.py
-│       ├── logging_config.py
-│       ├── data_sources/
-│       │   ├── base.py
-│       │   ├── akshare_source.py
-│       │   ├── csv_source.py
-│       │   └── fallback_source.py
-│       ├── services/
-│       │   ├── price_service.py
-│       │   ├── normalization_service.py
-│       │   ├── continuous_contract_service.py
-│       │   ├── trend_service.py
-│       │   ├── cost_model_service.py
-│       │   ├── negotiation_service.py
-│       │   └── email_service.py
-│       ├── repositories/
-│       │   ├── database.py
-│       │   └── price_repository.py
-│       ├── reports/
-│       │   ├── charts.py
-│       │   ├── excel_report.py
-│       │   └── summary_report.py
-│       ├── templates/
-│       │   ├── email_de_cooperative.txt.j2
-│       │   ├── email_de_data_driven.txt.j2
-│       │   ├── email_de_firm.txt.j2
-│       │   ├── email_de_open_book.txt.j2
-│       │   ├── email_en_cooperative.txt.j2
-│       │   ├── email_en_data_driven.txt.j2
-│       │   ├── email_en_firm.txt.j2
-│       │   └── email_en_open_book.txt.j2
-│       └── ui/
-│           └── streamlit_app.py
-└── tests/
+share mode:  theoretical effect = raw_material_share * material_price_change * pass_through_factor
+weight mode: saving per part = part_weight_kg * max(0, -material_change_per_kg) * (1 + scrap_rate) * pass_through_factor
 ```
 
-主要目录用途：
+Negotiation factors in `suppliers.yaml.example` are `conservative` 0.50, `base` 0.70, `aggressive` 0.90, applied to the positive magnitude of the theoretical effect. The cost function labels the result as a negotiation reference, not an audit or a contract price. `build_advice` sets confidence to `low` when `data_completeness` is below 0.85 or the direction is `insufficient_data`.
 
-- `config/`：材料、供应商和阈值配置
-- `data/raw/`：原始下载或导入的数据
-- `data/processed/`：清洗后的数据
-- `data/exports/`：Excel 等导出结果
-- `src/raw_material_assistant/`：应用源代码
-- `tests/`：自动化测试
+Mail (`email_en_firm.txt.j2` is `EmailService`): drafts only. Language must be `de` or `en`. Confidence `low` selects the `open_book` template instead of the requested tone. The renderer loads `templates/` next to the package parent and splits on a `---` line into subject and body. `review_required` is true. No send function exists.
 
----
+Charts and export: `email_service.py` builds a Plotly close chart with MA 20 and MA 60, and a bar of 1/3/6/12-month changes. `negotiation_service.py` writes an Excel file with sheets `Executive Summary`, `Material Prices`, `Trend Analysis`, `Supplier Parts`, `Cost Model`, `Negotiation Targets`, `Data Sources`, `Assumptions`, and `Data Quality`. A missing sheet becomes `No data supplied`.
 
-## 4. 系统要求
+Persistence fragments: `email_de_cooperative.txt.j2` creates a SQLAlchemy session; `email_de_data_driven.txt.j2` maps `price_records`. `main.py` is a settings loader, not the CLI. Defaults: `sqlite:///data/raw_material_assistant.db`, currency `EUR`, language `de`, `demo_mode` false, log level `INFO`, cache TTL 12 hours. `database.py` redacts log text that looks like `token`, `password`, or `secret`.
 
-推荐环境：
+`settings.yaml` is the material catalogue, not the threshold file. Keys, all with `instrument_code: null` and `is_direct_indicator: false`: `copper`, `aluminium`, `steel`, `stainless_steel`, `nickel`, `zinc`, `polypropylene`, `polyethylene`, `pvc`, `abs`. No contract code is pre-filled. `download` (no extension) is an example supplier record `SUPPLIER_ID` / `PART-001`.
 
-- Python 3.11 或更高版本
-- Windows 10/11、macOS 或 Linux
-- 可以访问 AKShare 所依赖的公开数据页面
-- 推荐至少 4 GB 内存
+The CLI text in `price_repository.py` defines `check-config`, `discover-instruments`, `fetch-prices --instrument --days` (default 400, writes `data/raw/<instrument>.csv`), `analyze --material --csv` (requires `--csv`), `supplier-analysis`, `generate-email --language de|en`, and `export-report`. `supplier-analysis` and `generate-email` raise an error telling the operator to use a Streamlit workflow. No Streamlit application is in this checkout.
 
-查看 Python 版本：
+### Repository layout
 
-```bash
-python --version
-```
+Names do not match contents. Empty files: `__init__ (3).py`, `__init__ (4).py`, `base.py`, `cost_model_service.py`, `download (2)`, `email_de_open_book.txt.j2`, `trend_service.py`. `__init__.py` is a binary ZIP/Office package, not Python; do not treat it as source and do not commit any personal data extracted from it.
 
-或者：
+Jinja-style draft text, again under the wrong names:
 
-```bash
-python3 --version
-```
+| File on disk | Draft |
+|---|---|
+| `pyproject.toml` | English, data-based price review |
+| `requirements.txt` | English, open-book cost review |
+| `env.example` | German, Open-Book-Kostenprüfung |
+| `download (7)` | English, joint cost-base review |
+| `test_data_sources.py` | German, gemeinsame Überprüfung der Kostenbasis |
+| `test_email_service.py` | German, datenbasierte Preisüberprüfung |
+| `test_trend_service.py` | German, erforderliche Preisüberprüfung |
 
-如果显示的版本低于 Python 3.11，请先安装 Python 3.11 或更高版本。
+An English firm-tone template and a file that is both named and filled as `email_de_open_book.txt.j2` are not present. Files named `test_*.py` are not a pytest suite in this tree.
 
----
+### Requirements
 
-## 5. 安装项目
+Not installable from the files as stored. A restored package would import, among others, `pandas`, `numpy`, `pydantic`, `pydantic-settings`, `PyYAML`, `SQLAlchemy`, `openpyxl`, `plotly`, `Jinja2`, `akshare`, and `tenacity`. Versions are not recorded here. AKShare needs network access to its public upstream pages and a symbol that has been checked against `futures_rule`; root codes such as `CU` are not assumed to be valid history symbols.
 
-### 5.1 解压并进入项目目录
+### Quick start
 
-```bash
-unzip raw-material-assistant-akshare.zip
-cd raw-material-assistant
-```
+There is no quick start that runs against this directory. `python -m raw_material_assistant.main` will fail because the package, `config/`, and `templates/` directories are absent, and the CLI body is stored as `price_repository.py`.
 
-Windows 用户也可以在文件资源管理器中解压，然后使用 PowerShell 进入目录：
+Before any use:
 
-```powershell
-cd C:\Path\To\raw-material-assistant
-```
+1. Put each module back under the import path it uses (`raw_material_assistant.models`, `.config`, `.data_sources`, `.services`, `.reports`, `templates/`).
+2. Point material data at `config/materials.yaml` and thresholds at `config/settings.yaml`. On disk those texts are `settings.yaml` and `suppliers.yaml.example`.
+3. Confirm a contract or continuous symbol with `discover-instruments` before `fetch-prices`. The catalogue does not guess one.
+4. Keep `DEMO_MODE` false unless demo rows are explicitly marked. The settings default is false, and the source does not synthesise a price history when a download fails.
 
-### 5.2 创建虚拟环境
+### Notes
 
-Linux 或 macOS：
+- A market move is an indicator. Supplier cost also depends on grade, purchase timing, inventory, hedges, FX, conversion, energy, labour, logistics, and margin. The cost functions state this.
+- Currency and unit must be converted before they enter one formula. The weight formula expects a per-kilogram price change. A per-tonne quote has to be scaled first; the code does not do that conversion by itself.
+- Continuous series: `email_en_cooperative.txt.j2` builds a volume-selected, additive back-adjusted series and records roll date, old contract, new contract, and gap. Prefer a continuous series the source already publishes, and record which endpoint produced it. Do not state a strong conclusion if the roll cannot be explained.
+- Email output is a draft for a buyer to edit and send manually.
+- Do not commit `.env`, downloaded prices, supplier workbooks, or the binary `__init__.py` if it contains business data.
+- `cache_ttl_hours` is loaded and not referenced by the other fragments in this checkout.
 
-```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-```
+## Deutsch
 
-Windows PowerShell：
+### Überblick
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
+Der Quelltext beschreibt ein lokales Einkaufswerkzeug. Es bezieht oder importiert Preisreihen, rechnet Trends auf Handelstagen, schätzt eine Teilepreiswirkung aus einem Materialanteil oder einem Gewicht und erzeugt Entwürfe auf Deutsch oder Englisch. Es versendet keine E-Mail, legt keine Bestellung an und setzt einen Terminpreis nicht mit den Beschaffungskosten des Lieferanten gleich.
 
-Windows CMD：
+`logging_config.py` setzt `__version__ = "0.1.0"`. Eine `LICENSE`-Datei fehlt. Es gibt keine verwendbare Abhängigkeitsliste: `requirements.txt` und `pyproject.toml` enthalten derzeit E-Mail-Text, keine Paketmetadaten.
 
-```cmd
-py -3.11 -m venv .venv
-.venv\Scripts\activate.bat
-```
+Die Dateien in diesem Ordner sind eine flache, falsch benannte Ablage. Die Module importieren `raw_material_assistant`, `config/materials.yaml`, `config/settings.yaml` und `templates/email_{language}_{tone}.txt.j2`. Diese Struktur liegt nicht auf der Platte. Eine ältere README, die `src/raw_material_assistant`, `streamlit run` oder `python -m raw_material_assistant.main` voraussetzt, gilt für diesen Stand nicht.
 
-激活成功后，终端开头通常会出现：
+### Funktion
+
+Die folgenden Verhaltensweisen stehen im Quelltext. Der Pfad ist die Datei, die den Text derzeit enthält, nicht der Importname, den der Code erwartet.
+
+Preise:
+
+- `excel_report.py` definiert `BasePriceDataSource` (`test_connection`, `list_available_instruments`, `fetch_daily_prices`, `get_source_metadata`).
+- `charts.py` ist `AKSharePriceDataSource`. Aufgerufen werden AKShare `futures_rule`, danach `futures_main_sina` und bei Bedarf `futures_zh_daily_sina`. Leere oder fehlgeschlagene Aufrufe ergeben `DataSourceError`. Historie aus `futures_main_sina` wird als `is_continuous_contract` markiert. Der Adapter erfindet weder Instrumente noch fehlende Felder.
+- `summary_report.py` ist `CSVPriceDataSource` für `.csv`, `.xlsx` und `.xlsm`. Pflichtspalten: `instrument_code`, `trade_date`, `close`.
+- `__init__ (5).py` ist ein sequenzieller Fallback. Schlagen alle Quellen fehl, wird eine Ausnahme ausgelöst; Preise werden nicht erfunden.
+- `test_akshare_source.py` ist `PriceService` und normalisiert den geladenen Rahmen.
+
+Bereinigung und Trend (`streamlit_app.py` ist der Normalisierer, keine Oberfläche; `test_contract_roll.py` ist `analyze_trend`):
+
+- Daten werden gelesen, doppelte Paare `(instrument_code, trade_date)` behalten die letzte Zeile, `close` muss vorhanden und positiv sein.
+- `convert_currency` und `convert_unit` behalten Originalpreis, Währung oder Einheit, Kurs oder Faktor, Kursdatum und Kursquelle.
+- Gleitende Mittel: 5, 20, 60, 120 und 250 Beobachtungen, sofern genug Zeilen vorliegen.
+- Änderungen über 1, 3, 6 und 12 Monate sowie seit Jahresbeginn verwenden den letzten Schlusskurs am oder vor dem Zieldatum. Ein Monat wird nicht als 30 Zeilen angenommen.
+- Zusätzlich: Hoch und Tief über `lookback_days` (Standard 365), Abstand dazu, sowie Volatilität über 20 und 60 Beobachtungen, skaliert mit `sqrt(252)`.
+- Die Richtung nutzt die Drei-Monats-Änderung, ersatzweise die Ein-Monats-Änderung. Schwellen in `suppliers.yaml.example`: `strong_decrease` bei oder unter -0.10, `moderate_decrease` bei oder unter -0.03, `stable` unter 0.03, `moderate_increase` unter 0.10, sonst `strong_increase`. Weniger als zwei Schlüsse ergeben `InsufficientDataError`.
+
+Kosten und Verhandlung (der Code steht in `email_en_data_driven.txt.j2` und `email_en_open_book.txt.j2`):
 
 ```text
-(.venv)
+Anteilsmodus:  theoretische Wirkung = raw_material_share * material_price_change * pass_through_factor
+Gewichtsmodus: Ersparnis je Teil = part_weight_kg * max(0, -material_change_per_kg) * (1 + scrap_rate) * pass_through_factor
 ```
 
-### 5.3 安装依赖
+Die Faktoren in `suppliers.yaml.example` sind `conservative` 0.50, `base` 0.70 und `aggressive` 0.90, angewandt auf den positiven Betrag der theoretischen Wirkung. Die Kostenfunktion bezeichnet das Ergebnis als Verhandlungsbezug, nicht als Prüfung und nicht als Vertragspreis. `build_advice` setzt die Sicherheit auf `low`, wenn `data_completeness` unter 0.85 liegt oder die Richtung `insufficient_data` ist.
 
-推荐以可编辑方式安装项目和开发依赖：
+E-Mail (`email_en_firm.txt.j2` ist `EmailService`): nur Entwürfe. Die Sprache muss `de` oder `en` sein. Sicherheit `low` wählt die Vorlage `open_book` statt des gewünschten Tons. Der Renderer lädt `templates/` neben dem Paketelternordner und trennt an einer Zeile `---` in Betreff und Text. `review_required` ist wahr. Eine Sendefunktion gibt es nicht.
 
-```bash
-python -m pip install --upgrade pip
-pip install -e ".[dev]"
-```
+Grafik und Export: `email_service.py` zeichnet mit Plotly den Schlusskurs samt MA 20 und MA 60 sowie einen Balken der Änderungen über 1/3/6/12 Monate. `negotiation_service.py` schreibt eine Excel-Datei mit den Blättern `Executive Summary`, `Material Prices`, `Trend Analysis`, `Supplier Parts`, `Cost Model`, `Negotiation Targets`, `Data Sources`, `Assumptions` und `Data Quality`. Ein fehlendes Blatt wird zu `No data supplied`.
 
-如果只想安装运行依赖：
+Persistenzfragmente: `email_de_cooperative.txt.j2` erzeugt eine SQLAlchemy-Sitzung; `email_de_data_driven.txt.j2` bildet `price_records` ab. `main.py` lädt Einstellungen und ist nicht die Kommandozeile. Standards: `sqlite:///data/raw_material_assistant.db`, Währung `EUR`, Sprache `de`, `demo_mode` falsch, Protokollstufe `INFO`, Cache-TTL 12 Stunden. `database.py` schwärzt Protokolltext, der wie `token`, `password` oder `secret` aussieht.
 
-```bash
-pip install -r requirements.txt
-```
+`settings.yaml` ist der Materialkatalog, nicht die Schwellendatei. Schlüssel, alle mit `instrument_code: null` und `is_direct_indicator: false`: `copper`, `aluminium`, `steel`, `stainless_steel`, `nickel`, `zinc`, `polypropylene`, `polyethylene`, `pvc`, `abs`. Ein Kontraktcode ist nicht vorausgefüllt. `download` (ohne Endung) ist ein Beispieleintrag `SUPPLIER_ID` / `PART-001`.
 
-检查 AKShare 是否安装成功：
+Der Kommandozeilentext in `price_repository.py` definiert `check-config`, `discover-instruments`, `fetch-prices --instrument --days` (Standard 400, schreibt `data/raw/<instrument>.csv`), `analyze --material --csv` (`--csv` ist erforderlich), `supplier-analysis`, `generate-email --language de|en` und `export-report`. `supplier-analysis` und `generate-email` brechen mit dem Hinweis auf einen Streamlit-Ablauf ab. Eine Streamlit-Anwendung liegt in diesem Checkout nicht vor.
 
-```bash
-python -c "import akshare as ak; print(ak.__version__)"
-```
+### Verzeichnisstruktur
 
-检查 Streamlit 是否安装成功：
+Namen und Inhalte stimmen nicht überein. Leer sind: `__init__ (3).py`, `__init__ (4).py`, `base.py`, `cost_model_service.py`, `download (2)`, `email_de_open_book.txt.j2`, `trend_service.py`. `__init__.py` ist ein binäres ZIP-/Office-Paket, kein Python; nicht als Quelltext behandeln und keine daraus entnommenen personenbezogenen Daten einchecken.
 
-```bash
-streamlit version
-```
+Jinja-Entwürfe, ebenfalls unter falschen Namen:
 
----
+| Datei auf der Platte | Entwurf |
+|---|---|
+| `pyproject.toml` | Englisch, datenbasierte Preisprüfung |
+| `requirements.txt` | Englisch, Open-Book-Kostenprüfung |
+| `env.example` | Deutsch, Open-Book-Kostenprüfung |
+| `download (7)` | Englisch, gemeinsame Kostenbasis |
+| `test_data_sources.py` | Deutsch, gemeinsame Überprüfung der Kostenbasis |
+| `test_email_service.py` | Deutsch, datenbasierte Preisüberprüfung |
+| `test_trend_service.py` | Deutsch, erforderliche Preisüberprüfung |
 
-## 6. 环境变量配置
+Eine englische Vorlage im festen Ton und eine Datei, die zugleich `email_de_open_book.txt.j2` heißt und gefüllt ist, fehlen. Dateien namens `test_*.py` sind in diesem Baum keine pytest-Suite.
 
-复制环境变量模板：
+### Voraussetzungen
 
-Linux 或 macOS：
+Aus den vorhandenen Dateien nicht installierbar. Ein wiederhergestelltes Paket würde unter anderem `pandas`, `numpy`, `pydantic`, `pydantic-settings`, `PyYAML`, `SQLAlchemy`, `openpyxl`, `plotly`, `Jinja2`, `akshare` und `tenacity` importieren. Versionen sind hier nicht festgehalten. AKShare braucht Netz zu den öffentlichen Upstream-Seiten und ein gegen `futures_rule` geprüftes Symbol; Stammcodes wie `CU` gelten nicht als gültige Historienkürzel.
 
-```bash
-cp .env.example .env
-```
+### Schnellstart
 
-Windows PowerShell：
+Es gibt keinen Schnellstart, der in diesem Verzeichnis läuft. `python -m raw_material_assistant.main` scheitert, weil Paket, `config/` und `templates/` fehlen und der Kommandozeilenrumpf in `price_repository.py` liegt.
 
-```powershell
-Copy-Item .env.example .env
-```
+Vor jeder Verwendung:
 
-默认 `.env` 内容：
+1. Jedes Modul unter den Importpfad zurücklegen, den es verwendet (`raw_material_assistant.models`, `.config`, `.data_sources`, `.services`, `.reports`, `templates/`).
+2. Materialdaten auf `config/materials.yaml` und Schwellen auf `config/settings.yaml` zeigen lassen. Auf der Platte stehen diese Texte in `settings.yaml` und `suppliers.yaml.example`.
+3. Einen Kontrakt oder eine fortlaufende Reihe mit `discover-instruments` prüfen, bevor `fetch-prices` läuft. Der Katalog rät keinen Code.
+4. `DEMO_MODE` falsch lassen, solange Demozeilen nicht ausdrücklich gekennzeichnet sind. Der Standard ist falsch, und der Quelltext erzeugt keine Preishistorie, wenn ein Abruf fehlschlägt.
 
-```dotenv
-DATABASE_URL=sqlite:///data/raw_material_assistant.db
-DEFAULT_CURRENCY=EUR
-DEFAULT_LANGUAGE=de
-DEMO_MODE=false
-LOG_LEVEL=INFO
-CACHE_TTL_HOURS=12
-```
+### Hinweise
 
-参数说明：
+- Eine Marktbewegung ist ein Indikator. Die Kosten des Lieferanten hängen zusätzlich von Sorte, Einkaufszeitpunkt, Bestand, Sicherung, Wechselkurs, Verarbeitung, Energie, Personal, Logistik und Marge ab. Die Kostenfunktionen sagen das.
+- Währung und Einheit müssen umgerechnet sein, bevor sie in eine Formel eingehen. Die Gewichtsformel erwartet eine Preisänderung je Kilogramm. Eine Notierung je Tonne ist zuvor zu skalieren; der Code tut das nicht von selbst.
+- Fortlaufende Reihen: `email_en_cooperative.txt.j2` baut eine nach Volumen gewählte, additiv rückbereinigte Reihe und speichert Rolldatum, alten Kontrakt, neuen Kontrakt und Sprung. Eine bereits von der Quelle veröffentlichte fortlaufende Reihe vorziehen und den Endpunkt benennen. Keine starke Aussage treffen, wenn der Rollenwechsel nicht erklärt werden kann.
+- Die E-Mail-Ausgabe ist ein Entwurf, den der Einkauf bearbeitet und von Hand sendet.
+- `.env`, heruntergeladene Preise, Lieferantenmappen und die binäre `__init__.py` nicht einchecken, wenn sie Geschäftsdaten enthalten.
+- `cache_ttl_hours` wird geladen und von den übrigen Fragmenten in diesem Checkout nicht verwendet.
 
-- `DATABASE_URL`：数据库连接地址，默认使用 SQLite
-- `DEFAULT_CURRENCY`：默认目标币种
-- `DEFAULT_LANGUAGE`：默认邮件语言
-- `DEMO_MODE`：是否允许使用明确标记的演示数据
-- `LOG_LEVEL`：日志级别
-- `CACHE_TTL_HOURS`：缓存有效时间
+## 中文
 
-AKShare 数据源通常不需要 Token，因此项目不再要求 `TUSHARE_TOKEN`。
+### 概述
 
-不要把 `.env` 文件提交到 Git 仓库。
+源代码描述的是一个本地采购工具。它获取或导入价格序列，按交易日计算趋势，用材料占比或重量估算零件价格影响，并生成德语或英语邮件草稿。它不发送邮件，不下达订单，也不把期货价格当作供应商的实际采购成本。
 
----
+`logging_config.py` 中有 `__version__ = "0.1.0"`。没有 `LICENSE` 文件。也没有可用的依赖清单：`requirements.txt` 和 `pyproject.toml` 当前存放的是邮件正文，不是包元数据。
 
-## 7. 第一次运行
+本目录中的文件是扁平且文件名错位的转储。模块导入 `raw_material_assistant`、`config/materials.yaml`、`config/settings.yaml` 以及 `templates/email_{language}_{tone}.txt.j2`。磁盘上并不是这个结构。不要按照假设存在 `src/raw_material_assistant`、`streamlit run` 或 `python -m raw_material_assistant.main` 的旧说明操作。
 
-### 7.1 检查项目配置
+### 功能
 
-在项目根目录运行：
+下面是源代码实际实现的行为。路径是当前存放该文本的文件，不是代码期望的导入名。
 
-```bash
-python -m raw_material_assistant.main check-config
-```
+价格来源：
 
-正常情况下会看到类似结果：
+- `excel_report.py` 定义 `BasePriceDataSource`（`test_connection`、`list_available_instruments`、`fetch_daily_prices`、`get_source_metadata`）。
+- `charts.py` 是 `AKSharePriceDataSource`。它调用 AKShare 的 `futures_rule`，然后尝试 `futures_main_sina`，必要时再尝试 `futures_zh_daily_sina`。空结果或失败会抛出 `DataSourceError`。来自 `futures_main_sina` 的历史被标记为 `is_continuous_contract`。适配器不编造品种，也不填补缺失字段。
+- `summary_report.py` 是 `CSVPriceDataSource`，支持 `.csv`、`.xlsx` 和 `.xlsm`。必填列为 `instrument_code`、`trade_date` 和 `close`。
+- `__init__ (5).py` 是顺序回退。全部来源失败时抛出错误，不伪造价格。
+- `test_akshare_source.py` 是 `PriceService`，对取回的数据做规范化。
 
-```json
-{
-  "settings_ok": true,
-  "materials": 10,
-  "data_source": "akshare",
-  "demo_mode": false
-}
-```
+清洗与趋势（`streamlit_app.py` 是规范化逻辑，不是界面；`test_contract_roll.py` 是 `analyze_trend`）：
 
-这表示：
+- 解析日期，同一 `(instrument_code, trade_date)` 保留最后一行，`close` 必须存在且为正。
+- `convert_currency` 和 `convert_unit` 保留原始价格、币种或单位、汇率或换算系数、汇率日期和汇率来源。
+- 移动平均：在样本足够时计算 5、20、60、120、250 个观测。
+- 1、3、6、12 个月以及年初至今的变化，使用目标日期当日或之前的最后收盘价，不把一个月当成 30 行。
+- 另计算 `lookback_days`（默认 365）内的近期高点、低点、相对距离，以及按 `sqrt(252)` 缩放的 20 与 60 个观测波动率。
+- 方向优先用 3 个月变化，若缺失则用 1 个月变化。阈值在 `suppliers.yaml.example`：小于或等于 -0.10 为 `strong_decrease`，小于或等于 -0.03 为 `moderate_decrease`，低于 0.03 为 `stable`，低于 0.10 为 `moderate_increase`，否则为 `strong_increase`。有效收盘不足两条时抛出 `InsufficientDataError`。
 
-- 配置文件可以读取
-- 已配置 10 种初始材料
-- 默认数据源是 AKShare
-- 当前没有启用演示模式
-
-### 7.2 运行测试
-
-```bash
-pytest
-```
-
-生成测试覆盖率：
-
-```bash
-pytest --cov=raw_material_assistant --cov-report=term-missing
-```
-
-检查 Python 文件是否可以编译：
-
-```bash
-python -m compileall -q src
-```
-
-运行 Ruff：
-
-```bash
-ruff check src tests
-```
-
----
-
-## 8. AKShare 品种发现
-
-在下载行情前，应先发现和核对 AKShare 当前提供的品种信息：
-
-```bash
-python -m raw_material_assistant.main discover-instruments
-```
-
-该命令调用 AKShare 的期货规则接口，并显示当前可发现的交易所和期货品种。
-
-注意：
-
-- 品种根代码不一定等于历史行情接口接受的合约代码。
-- `CU`、`cu`、`CU0` 或具体月份合约可能代表不同含义。
-- 不要只凭经验填写代码。
-- 应先查看 AKShare 文档和发现结果，再测试具体代码。
-- 正式分析前应确认是单一到期合约、主力合约还是连续合约。
-
-AKShare 期货文档：
+成本与谈判（代码位于 `email_en_data_driven.txt.j2` 和 `email_en_open_book.txt.j2`）：
 
 ```text
-https://akshare.akfamily.xyz/data/futures/futures.html
+占比法：理论影响 = raw_material_share * material_price_change * pass_through_factor
+重量法：单件节省 = part_weight_kg * max(0, -material_change_per_kg) * (1 + scrap_rate) * pass_through_factor
 ```
 
-项目的数据源实现优先尝试：
+`suppliers.yaml.example` 中的谈判系数为 `conservative` 0.50、`base` 0.70、`aggressive` 0.90，作用于理论影响的正值幅度。成本函数把结果标明为谈判参考，不是审计结论，也不是合同价格。当 `data_completeness` 低于 0.85 或方向为 `insufficient_data` 时，`build_advice` 把置信度设为 `low`。
 
-```text
-futures_main_sina
-```
-
-如果该接口没有返回数据，则尝试：
-
-```text
-futures_zh_daily_sina
-```
-
-如果两个接口都不可用，系统会明确报告错误，不会生成虚假行情。
-
----
-
-## 9. 材料配置
-
-材料配置文件位于：
-
-```text
-config/materials.yaml
-```
-
-初始包含：
-
-### 金属
-
-- copper
-- aluminium
-- steel
-- stainless_steel
-- nickel
-- zinc
-
-### 塑料
-
-- polypropylene
-- polyethylene
-- pvc
-- abs
-
-示例配置：
-
-```yaml
-materials:
-  copper:
-    names:
-      zh: "铜"
-      en: "Copper"
-      de: "Kupfer"
-    category: metal
-    source: akshare
-    instrument_code: null
-    exchange: null
-    currency: null
-    unit: null
-    is_direct_indicator: false
-    proxy_indicators: []
-    default_raw_material_share: 0.45
-    default_pass_through_factor: 0.75
-    update_frequency: daily
-    source_note: "Run discover-instruments and test an exact AKShare contract/continuous symbol; no historical symbol is pre-guessed."
-```
-
-完成品种发现和接口测试后，可填写经过验证的代码：
-
-```yaml
-instrument_code: "经过实际测试的 AKShare 代码"
-exchange: "实际交易所"
-currency: "实际报价币种"
-unit: "实际报价单位"
-is_direct_indicator: true
-```
-
-只有当指标与目标材料直接对应时，才设置：
-
-```yaml
-is_direct_indicator: true
-```
-
-如果使用上游原料或相近品种，应设置为代理指标：
-
-```yaml
-is_direct_indicator: false
-proxy_indicators:
-  - "经过验证的代理指标"
-```
-
-ABS 通常需要特别谨慎。若没有可靠的 ABS 直接价格，可以配置经过验证的上游指标，但报告中必须说明它是代理指标，而不是 ABS 的直接市场价格。
-
----
-
-## 10. 通过命令行下载 AKShare 行情
-
-使用经过验证的 AKShare 合约或连续合约代码：
-
-```bash
-python -m raw_material_assistant.main fetch-prices \
-  --instrument VERIFIED_AKSHARE_SYMBOL
-```
-
-Windows PowerShell 可以写成一行：
-
-```powershell
-python -m raw_material_assistant.main fetch-prices --instrument VERIFIED_AKSHARE_SYMBOL
-```
-
-默认下载约 400 个自然日范围内的数据，并保存到：
-
-```text
-data/raw/VERIFIED_AKSHARE_SYMBOL.csv
-```
-
-指定下载天数：
-
-```bash
-python -m raw_material_assistant.main fetch-prices \
-  --instrument VERIFIED_AKSHARE_SYMBOL \
-  --days 800
-```
-
-下载后应检查 CSV 中是否包含：
-
-```text
-trade_date
-open
-high
-low
-close
-volume
-source
-instrument_code
-fetched_at
-is_continuous_contract
-```
-
-某些接口可能没有结算价或持仓量。系统不会伪造缺失字段。
-
----
-
-## 11. 使用 CSV 或 Excel 数据
-
-如果 AKShare 没有目标材料数据，或者你有供应商报价、行业指数或内部采购数据，可以使用 CSV 或 Excel。
-
-### 11.1 最低字段要求
-
-至少需要：
-
-```text
-instrument_code
-trade_date
-close
-```
-
-示例 CSV：
-
-```csv
-instrument_code,trade_date,close,currency,unit,source
-MY_INDEX,2025-01-02,100.50,EUR,kg,Supplier index file
-MY_INDEX,2025-01-03,101.20,EUR,kg,Supplier index file
-MY_INDEX,2025-01-06,99.80,EUR,kg,Supplier index file
-```
-
-推荐字段：
-
-```text
-source
-material_id
-material_name
-category
-instrument_code
-instrument_name
-contract
-trade_date
-open
-high
-low
-close
-settlement
-volume
-currency
-unit
-exchange
-fetched_at
-is_continuous_contract
-data_quality_flag
-```
-
-### 11.2 数据要求
-
-- 日期应能被识别为标准日期
-- 收盘价必须为正数
-- 同一品种、同一交易日不应有多条冲突记录
-- 每行应使用一致的币种和单位
-- 数据源名称应真实、可追溯
-- 模拟数据必须明确标记
-
-### 11.3 Excel 导入
-
-Streamlit 支持上传：
-
-```text
-.csv
-.xlsx
-```
-
-Excel 默认读取第一个工作表。建议第一行使用标准字段名称，不要使用合并单元格。
-
----
-
-## 12. 命令行趋势分析
-
-下载或准备 CSV 后，运行：
-
-```bash
-python -m raw_material_assistant.main analyze \
-  --material copper \
-  --csv data/raw/VERIFIED_AKSHARE_SYMBOL.csv
-```
-
-系统将输出 JSON 格式的趋势结果，包括：
-
-```text
-latest
-observation_start
-observation_end
-observations
-ma_5
-ma_20
-ma_60
-ma_120
-ma_250
-change_1m
-change_3m
-change_6m
-change_12m
-change_ytd
-recent_high
-recent_low
-distance_from_high
-distance_from_low
-volatility_20
-volatility_60
-trend_direction
-trend_strength
-data_completeness
-```
-
-变化率使用交易日期匹配，不会简单假设一个月等于 30 条数据。
-
-趋势分类包括：
-
-```text
-strong_decrease
-moderate_decrease
-stable
-moderate_increase
-strong_increase
-insufficient_data
-```
-
-阈值在以下文件中配置：
-
-```text
-config/settings.yaml
-```
-
-示例：
-
-```yaml
-trend_thresholds:
-  strong_decrease: -0.10
-  moderate_decrease: -0.03
-  moderate_increase: 0.03
-  strong_increase: 0.10
-```
-
-含义示例：
-
-- 低于或等于 -10%：强下降
-- -10% 至 -3%：中度下降
-- -3% 至 +3%：稳定
-- +3% 至 +10%：中度上涨
-- 高于或等于 +10%：强上涨
-
-这些阈值只是默认分析规则，可根据企业采购政策修改。
-
----
-
-## 13. 启动 Streamlit 图形界面
-
-在项目根目录运行：
-
-```bash
-streamlit run src/raw_material_assistant/ui/streamlit_app.py
-```
-
-正常情况下，浏览器会打开：
-
-```text
-http://localhost:8501
-```
-
-如果浏览器没有自动打开，请复制终端显示的 Local URL 到浏览器。
-
-指定其他端口：
-
-```bash
-streamlit run src/raw_material_assistant/ui/streamlit_app.py \
-  --server.port 8502
-```
-
-停止程序：
-
-```text
-Ctrl + C
-```
-
----
-
-## 14. Streamlit 页面使用说明
-
-### 14.1 Dashboard
-
-用于查看：
-
-- 当前加载的数据
-- 数据更新时间
-- 材料或品种概览
-- 主要涨跌幅
-- 数据质量状态
-
-如果没有加载真实数据，页面会提示：
-
-```text
-No real data loaded. DEMO_MODE does not auto-create data.
-```
-
-这是正常的安全行为。
-
-### 14.2 Material Analysis
-
-操作步骤：
-
-1. 打开 `Material Analysis`。
-2. 选择数据源：`CSV / Excel` 或 `AKShare`。
-3. 如果使用 AKShare，输入经过验证的代码。
-4. 选择开始日期和结束日期。
-5. 点击 `Fetch from AKShare`。
-6. 检查数据源、代码、币种、单位和连续合约状态。
-7. 查看趋势指标和图表。
-
-如果使用 CSV/Excel：
-
-1. 选择 `CSV / Excel`。
-2. 上传数据文件。
-3. 选择 `Instrument`。
-4. 查看趋势 JSON。
-5. 查看价格、MA20 和 MA60 图表。
-6. 查看 1、3、6、12 个月涨跌幅柱状图。
-
-重要：在使用图表结论前，必须确认币种和单位。若显示 `N/A`，说明数据源没有提供，需要人工补充。
-
-### 14.3 Supplier Cost Model
-
-输入字段：
-
-- Supplier：供应商名称
-- Part number：零件号
-- Current unit price：当前单价
-- Annual quantity：年需求量
-- Raw material share：原材料成本占比
-- Pass-through factor：传导系数
-- Verified material price change：经过验证的材料价格变化率
-
-例如，材料价格下降 10%，输入：
-
-```text
--0.10
-```
-
-如果零件价格为 10 EUR，材料占比为 40%，传导系数为 70%，则理论零件价格影响并不是 -10%，而是：
-
-```text
-40% × -10% × 70% = -2.8%
-```
-
-系统会在理论影响的基础上计算：
-
-- Conservative：保守目标
-- Base：基准目标
-- Aggressive：进取目标
-- 每件预计节省
-- 年度预计节省
-
-默认谈判系数位于：
-
-```yaml
-negotiation_factors:
-  conservative: 0.50
-  base: 0.70
-  aggressive: 0.90
-```
-
-### 14.4 Negotiation Assistant
-
-操作步骤：
-
-1. 选择语言：`de` 或 `en`。
-2. 选择语气：
-   - `cooperative`
-   - `data_driven`
-   - `firm`
-3. 输入收件人。
-4. 输入供应商名称。
-5. 输入一个或多个零件号，使用英文逗号分隔。
-6. 输入客观的数据证据摘要。
-7. 选择证据置信度。
-8. 输入目标降价幅度。
-9. 点击 `Generate draft`。
-
-目标降价输入使用小数，例如：
-
-```text
-0.02
-```
-
-表示：
-
-```text
-2%
-```
-
-页面会分别显示：
-
-```text
-Betreff / Subject
-Body
-```
-
-德语邮件不会自动添加：
-
-```text
-Mit freundlichen Grüßen
-```
-
-也不会添加签名档。
-
-如果置信度选择 `low`，系统会自动切换到 Open-Book Cost Review，不会直接宣称供应商必须降价。
-
-可以点击 `Export TXT` 下载邮件草稿。
-
-### 14.5 Reports
-
-点击：
-
-```text
-Export Excel snapshot
-```
-
-然后下载：
-
-```text
-raw_material_report.xlsx
-```
-
-Excel 包含以下工作表：
-
-- Executive Summary
-- Material Prices
-- Trend Analysis
-- Supplier Parts
-- Cost Model
-- Negotiation Targets
-- Data Sources
-- Assumptions
-- Data Quality
-
-如果某个工作表没有可用数据，会显示：
-
-```text
-No data supplied
-```
-
----
-
-## 15. 供应商和零件配置
-
-配置示例位于：
-
-```text
-config/suppliers.yaml.example
-```
-
-建议复制为：
-
-```text
-config/suppliers.yaml
-```
-
-示例：
-
-```yaml
-suppliers:
-  SUPPLIER_ID:
-    supplier_name: Example Supplier
-    supplier_number: SUPPLIER_ID
-    parts:
-      - part_number: PART-001
-        part_description: Example part
-        annual_quantity: 10000
-        current_unit_price: 10.0
-        currency: EUR
-        material_type: copper
-        part_weight_kg: null
-        scrap_rate: 0.05
-        raw_material_share: 0.40
-        conversion_cost_share: 0.35
-        logistics_share: 0.10
-        other_cost_share: 0.15
-        agreed_index: null
-        baseline_date: null
-        baseline_index_value: null
-        pass_through_factor: 0.70
-```
-
-请用真实供应商和零件信息替换示例值。
-
-各成本占比之和应进行业务核对。项目不会假设所有字段自动加总为 100%。
-
----
-
-## 16. 成本模型说明
-
-### 16.1 模式 A：材料成本占比法
-
-公式：
-
-```text
-estimated_price_effect =
-raw_material_share
-× material_price_change
-× pass_through_factor
-```
-
-适用场景：
-
-- 已知材料在零件价格中的占比
-- 已知或约定材料指数
-- 没有精确的零件净材料重量
-
-示例：
-
-```text
-材料占比：40%
-材料价格变化：-10%
-传导系数：70%
-```
-
-计算：
-
-```text
-0.40 × -0.10 × 0.70 = -0.028
-```
-
-理论零件价格影响：
-
-```text
--2.8%
-```
-
-### 16.2 模式 B：重量法
-
-公式：
-
-```text
-estimated_material_saving_per_part =
-part_weight_kg
-× adjusted_material_price_reduction_per_kg
-× (1 + scrap_rate)
-× pass_through_factor
-```
-
-适用场景：
-
-- 已知零件材料净重
-- 已知废料率
-- 已知材料每公斤价格变化
-- 材料牌号和价格单位能够匹配
-
-注意：如果市场报价是元/吨，需要先换算成元/公斤。
-
-```text
-元/公斤 = 元/吨 ÷ 1000
-```
-
-不要把不同币种或不同单位直接代入同一公式。
-
----
-
-## 17. 连续合约和换月风险
-
-单一到期合约不能简单拼接成长期价格序列。
-
-项目提供：
-
-```text
-continuous_contract_service.py
-```
-
-当前支持：
-
-- 按成交量选择主力合约
-- 保存换月日期
-- 保存旧合约和新合约
-- 计算换月跳空
-- 使用加法后复权降低换月跳空干扰
-- 标记连续合约构造方法
-
-但如果 AKShare 已提供主力或连续序列，应优先使用该合法数据源提供的序列，并记录接口名称。
-
-正式谈判前应确认：
-
-- 连续合约是前复权、后复权还是不复权
-- 主力选择基于成交量还是持仓量
-- 换月日是什么时候
-- 指数是否代表可交割牌号
-- 报告中的涨跌是否受到换月影响
-
-如果无法可靠处理换月，不应输出强结论。
-
----
-
-## 18. 币种和单位转换
-
-项目支持保存以下审计信息：
-
-```text
-original_price
-original_currency
-fx_rate
-fx_rate_date
-fx_source
-original_unit
-unit_factor
-```
-
-例如，将 USD 转换为 EUR 时，不仅保存换算后的价格，还保存：
-
-- 原始 USD 价格
-- 使用的汇率
-- 汇率日期
-- 汇率来源
-
-单位转换示例：
-
-```text
-1 吨 = 1000 公斤
-```
-
-将每吨价格转换为每公斤价格时，价格乘数为：
-
-```text
-0.001
-```
-
-不得只修改单位文本而不转换数值。
-
----
-
-## 19. 邮件生成原则
-
-系统生成的邮件遵循以下规则：
-
-- 市场价格变化与零件成本影响分开说明
-- 不把估算描述为事实
-- 不夸大证据
-- 要求供应商检查材料成本基础
-- 要求供应商提供明确、可核实的答复
-- 证据不足时只要求 Open-Book Review
-- 不自动发送邮件
-- 德语邮件不包含结束语和签名档
-
-三种主要风格：
-
-### Cooperative
-
-强调长期合作和共同进行成本审查。
-
-### Data-driven
-
-强调数据来源、观察周期、变化幅度和计算逻辑。
-
-### Firm
-
-明确提出目标、回复期限和建议生效日期，但仍保持礼貌和专业。
-
----
-
-## 20. Excel 报告使用
-
-命令行导出：
-
-```bash
-python -m raw_material_assistant.main export-report
-```
-
-默认输出：
-
-```text
-data/exports/raw_material_report.xlsx
-```
-
-报告中的重点核验内容：
-
-- 数据源是否清楚
-- 品种或合约是否正确
-- 观察期是否正确
-- 币种和单位是否一致
-- 是否为连续合约
-- 材料占比是否有依据
-- 传导系数是否符合合同或谈判假设
-- 是否记录汇率来源
-- 是否记录缺失数据
-- 是否清楚标示代理指标
-
----
-
-## 21. 常用命令汇总
-
-检查配置：
-
-```bash
-python -m raw_material_assistant.main check-config
-```
-
-发现 AKShare 期货品种：
-
-```bash
-python -m raw_material_assistant.main discover-instruments
-```
-
-下载价格：
-
-```bash
-python -m raw_material_assistant.main fetch-prices --instrument VERIFIED_AKSHARE_SYMBOL
-```
-
-分析价格：
-
-```bash
-python -m raw_material_assistant.main analyze --material copper --csv data/raw/VERIFIED_AKSHARE_SYMBOL.csv
-```
-
-供应商分析入口：
-
-```bash
-python -m raw_material_assistant.main supplier-analysis --supplier SUPPLIER_ID
-```
-
-生成德语邮件入口：
-
-```bash
-python -m raw_material_assistant.main generate-email --supplier SUPPLIER_ID --language de
-```
-
-导出 Excel：
-
-```bash
-python -m raw_material_assistant.main export-report
-```
-
-启动 Streamlit：
-
-```bash
-streamlit run src/raw_material_assistant/ui/streamlit_app.py
-```
-
-运行测试：
-
-```bash
-pytest
-```
-
-当前版本中，完整的供应商成本输入和邮件生成建议优先使用 Streamlit 页面。CLI 中的供应商分析和邮件命令会在缺少经过验证的市场分析与供应商配置时停止，以避免输出不可靠结论。
-
----
-
-## 22. 常见错误和解决方法
-
-### 22.1 `No module named 'akshare'`
-
-原因：AKShare 未安装，或者虚拟环境没有激活。
-
-解决：
-
-```bash
-source .venv/bin/activate
-pip install -e ".[dev]"
-```
-
-Windows：
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-```
-
-### 22.2 `AKShare is not installed`
-
-解决：
-
-```bash
-pip install --upgrade akshare
-```
-
-然后检查版本：
-
-```bash
-python -c "import akshare as ak; print(ak.__version__)"
-```
-
-### 22.3 AKShare 返回空数据
-
-可能原因：
-
-- 输入代码不适用于当前接口
-- 代码大小写不正确
-- 该代码是品种根代码，不是历史合约代码
-- 上游数据页面暂时不可用
-- 网络限制或代理问题
-- 选择的日期范围没有交易记录
-- AKShare 接口发生变化
-
-处理步骤：
-
-1. 运行 `discover-instruments`。
-2. 查看 AKShare 官方期货文档。
-3. 缩短日期范围。
-4. 确认具体合约或连续合约代码。
-5. 升级 AKShare。
-6. 使用 CSV/Excel 作为备用数据源。
-
-### 22.4 `response is missing fields`
-
-原因：AKShare 上游接口字段发生变化，或者选择了不兼容的接口。
-
-系统会显示实际收到的字段。请：
-
-1. 记录 AKShare 版本。
-2. 对照 AKShare 文档。
-3. 更新 `akshare_source.py` 中的字段映射。
-4. 重新运行测试。
-
-不要在字段不明确时强行继续分析。
-
-### 22.5 `No records inside start to end`
-
-原因：选择日期范围内没有可用交易数据。
-
-解决：
-
-- 扩大日期范围
-- 检查合约上市和到期时间
-- 检查是否输入了已到期或尚未上市的合约
-- 改用连续合约或正确的具体合约
-
-### 22.6 Streamlit 页面打不开
-
-确认终端中出现：
-
-```text
-Local URL: http://localhost:8501
-```
-
-如果端口被占用：
-
-```bash
-streamlit run src/raw_material_assistant/ui/streamlit_app.py --server.port 8502
-```
-
-如果是公司网络环境，还需检查防火墙和代理策略。
-
-### 22.7 PowerShell 阻止激活脚本
-
-可在当前用户范围调整策略：
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
-
-然后重新激活：
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-### 22.8 Excel 文件无法写入
-
-常见原因：目标 Excel 正在被 Excel 程序打开。
-
-解决：
-
-1. 关闭正在打开的报告文件。
-2. 确认 `data/exports/` 有写权限。
-3. 再次执行导出命令。
-
----
-
-## 23. 数据质量检查清单
-
-每次分析前，建议确认：
-
-- [ ] 数据源名称明确
-- [ ] AKShare 接口名称已记录
-- [ ] 原始来源能够追溯
-- [ ] 品种代码经过实际测试
-- [ ] 合约类型明确
-- [ ] 观察开始日期和结束日期明确
-- [ ] 收盘价或结算价字段明确
-- [ ] 币种明确
-- [ ] 单位明确
-- [ ] 重复记录已经处理
-- [ ] 缺失交易日已检查
-- [ ] 合约换月已经检查
-- [ ] 极端价格已检查
-- [ ] 直接指标和代理指标已区分
-- [ ] 数据完整性达到内部要求
-- [ ] 模拟数据没有被标记为真实数据
-
----
-
-## 24. 采购谈判准备清单
-
-在向供应商提出降价要求前，建议准备：
-
-- [ ] 原材料或代理指标名称
-- [ ] 数据来源和接口
-- [ ] 具体合约或连续合约方法
-- [ ] 观察期
-- [ ] 1、3、6、12 个月变化率
-- [ ] 当前价格相对高点和低点的位置
-- [ ] 移动平均线位置
-- [ ] 零件材料重量
-- [ ] 材料牌号
-- [ ] 废料率
-- [ ] 原材料成本占比
-- [ ] 当前零件价格
-- [ ] 年需求量
-- [ ] 基准日期和基准指数
-- [ ] 合同中的调价条款
-- [ ] 传导系数
-- [ ] 汇率规则
-- [ ] 供应商库存周期
-- [ ] 能源、人工和物流变化
-- [ ] 供应商可能提出的反驳
-- [ ] 要求供应商回复的日期
-- [ ] 建议价格生效日期
-
----
-
-## 25. 安全要求
-
-- 不要把 `.env` 提交到 Git。
-- 不要把密码或邮件凭据写入代码。
-- 不要在日志中输出 Token、密码或 Secret。
-- 不要把供应商敏感成本数据提交到公开仓库。
-- 不要使用未经授权的市场数据。
-- 不要由程序自动发送供应商邮件。
-- 导出报告后应根据公司的信息分类规则保存。
-- 如使用 PostgreSQL，应通过环境变量配置连接信息。
-
----
+邮件（`email_en_firm.txt.j2` 是 `EmailService`）：只生成草稿。语言必须是 `de` 或 `en`。置信度为 `low` 时改用 `open_book` 模板，而不是所请求的语气。渲染器从包上级目录旁的 `templates/` 加载模板，并按一行 `---` 拆成主题和正文。`review_required` 为真。没有发送函数。
 
-## 26. Git 使用建议
+图表与导出：`email_service.py` 用 Plotly 画收盘价以及 MA 20、MA 60，并画 1/3/6/12 个月变化的柱状图。`negotiation_service.py` 写出 Excel，工作表为 `Executive Summary`、`Material Prices`、`Trend Analysis`、`Supplier Parts`、`Cost Model`、`Negotiation Targets`、`Data Sources`、`Assumptions` 和 `Data Quality`。没有数据的工作表写 `No data supplied`。
 
-初始化仓库：
+持久化片段：`email_de_cooperative.txt.j2` 创建 SQLAlchemy 会话；`email_de_data_driven.txt.j2` 映射 `price_records`。`main.py` 是配置加载，不是命令行。默认值为 `sqlite:///data/raw_material_assistant.db`、币种 `EUR`、语言 `de`、`demo_mode` 为 false、日志级别 `INFO`、缓存 TTL 12 小时。`database.py` 会遮盖日志中形如 `token`、`password` 或 `secret` 的文本。
 
-```bash
-git init
-git add .
-git commit -m "Initial AKShare raw material assistant"
-```
-
-提交前检查：
-
-```bash
-git status
-```
-
-确认以下内容没有被提交：
-
-```text
-.env
-*.db
-data/raw/*
-data/processed/*
-data/exports/*
-```
-
-`.gitignore` 已包含这些默认规则。
-
----
-
-## 27. 联网验证建议
-
-由于 AKShare 依赖公开上游接口，在正式使用前应进行一次联网验证：
-
-1. 记录 Python 版本。
-2. 记录 AKShare 版本。
-3. 运行 `check-config`。
-4. 运行 `discover-instruments`。
-5. 测试一个经过确认的具体合约。
-6. 测试一个经过确认的连续或主力合约。
-7. 对照原始页面人工抽查至少 3 个交易日。
-8. 核对开盘、最高、最低、收盘和成交量。
-9. 核对币种和单位。
-10. 检查日期连续性和重复记录。
-11. 检查换月日期。
-12. 保存接口名称、获取时间和验证记录。
-
-建议把实际验证结果作为企业内部的数据源审批记录保存。
-
----
-
-## 28. 当前版本的已知限制
-
-- AKShare 上游接口可能变化。
-- 当前项目不会自动推断所有 AKShare 历史合约代码。
-- 当前不会自动获取企业专用汇率。
-- 当前不会自动判断供应商使用的具体材料牌号。
-- 当前不会自动读取采购合同中的调价公式。
-- 当前不会自动发送邮件。
-- CLI 的供应商分析和邮件功能仍需要与完整的供应商数据工作流进一步集成。
-- Excel 工作表结构已经建立，但合同专属公式需要根据企业规则扩展。
-- 数据库仓储层已建立基础结构，尚未覆盖所有分析快照和供应商数据的持久化流程。
-
----
-
-## 29. 推荐的实际使用流程
-
-建议采购人员按以下顺序操作：
-
-### 第一步：安装与检查
-
-```bash
-pip install -e ".[dev]"
-python -m raw_material_assistant.main check-config
-pytest
-```
-
-### 第二步：发现品种
-
-```bash
-python -m raw_material_assistant.main discover-instruments
-```
-
-### 第三步：确认指标
-
-确认：
-
-- 材料名称
-- AKShare 代码
-- 交易所
-- 合约类型
-- 币种
-- 单位
-- 直接指标或代理指标
-
-### 第四步：获取真实数据
-
-```bash
-python -m raw_material_assistant.main fetch-prices --instrument VERIFIED_AKSHARE_SYMBOL
-```
-
-或者上传经过验证的 CSV/Excel。
-
-### 第五步：分析趋势
-
-```bash
-python -m raw_material_assistant.main analyze --material copper --csv data/raw/VERIFIED_AKSHARE_SYMBOL.csv
-```
-
-### 第六步：核对零件成本条件
+`settings.yaml` 是材料目录，不是阈值文件。材料键的 `instrument_code` 均为 null，`is_direct_indicator` 均为 false：`copper`、`aluminium`、`steel`、`stainless_steel`、`nickel`、`zinc`、`polypropylene`、`polyethylene`、`pvc`、`abs`。没有预填合约代码。无扩展名的 `download` 是示例供应商记录 `SUPPLIER_ID` / `PART-001`。
 
-收集：
+`price_repository.py` 中的命令行定义了 `check-config`、`discover-instruments`、`fetch-prices --instrument --days`（默认 400 天，写入 `data/raw/<instrument>.csv`）、`analyze --material --csv`（必须提供 `--csv`）、`supplier-analysis`、`generate-email --language de|en` 和 `export-report`。`supplier-analysis` 与 `generate-email` 会报错，并提示改用 Streamlit 流程。本检出中没有 Streamlit 应用。
 
-- 零件重量
-- 材料成本比例
-- 废料率
-- 当前价格
-- 年需求量
-- 传导系数
-- 基准价格
+### 仓库结构
 
-### 第七步：计算谈判目标
+文件名与内容不一致。空文件：`__init__ (3).py`、`__init__ (4).py`、`base.py`、`cost_model_service.py`、`download (2)`、`email_de_open_book.txt.j2`、`trend_service.py`。`__init__.py` 是二进制 ZIP/Office 包，不是 Python；不要把它当作源码，也不要提交从中提取的个人数据。
 
-在 Streamlit 的 `Supplier Cost Model` 中输入参数，获得三档目标。
+Jinja 风格草稿同样放在错误的文件名下：
 
-### 第八步：生成邮件
+| 磁盘上的文件 | 草稿 |
+|---|---|
+| `pyproject.toml` | 英语，基于数据的价格复核 |
+| `requirements.txt` | 英语，开卷成本复核 |
+| `env.example` | 德语，Open-Book-Kostenprüfung |
+| `download (7)` | 英语，共同成本基础复核 |
+| `test_data_sources.py` | 德语，共同成本基础复核 |
+| `test_email_service.py` | 德语，基于数据的价格复核 |
+| `test_trend_service.py` | 德语，要求进行的价格复核 |
 
-在 `Negotiation Assistant` 中生成德语或英语邮件，并由采购人员检查：
+没有一份内容完整、且文件名正确的英语坚定语气模板，也没有一份既名为又写有正文的 `email_de_open_book.txt.j2`。本目录中名为 `test_*.py` 的文件不是 pytest 测试套件。
 
-- 数字是否正确
-- 观察期是否正确
-- 数据来源是否正确
-- 降价幅度是否符合谈判策略
-- 生效日期是否符合合同
-- 语气是否适合供应商关系
-
-### 第九步：导出报告
-
-```bash
-python -m raw_material_assistant.main export-report
-```
-
-### 第十步：人工审批和发送
-
-报告和邮件必须经过采购人员审核。程序不会自动发送。
-
----
-
-## 30. 技术支持信息
-
-排查问题时，请准备以下信息，但不要包含密码或供应商机密：
-
-```text
-操作系统：
-Python 版本：
-AKShare 版本：
-项目版本：
-执行命令：
-错误消息：
-使用的 AKShare 接口：
-使用的品种或合约代码：
-日期范围：
-返回字段名称：
-```
-
-查看版本：
-
-```bash
-python --version
-python -c "import akshare as ak; print(ak.__version__)"
-python -c "import pandas as pd; print(pd.__version__)"
-streamlit version
-```
+### 环境要求
 
-不要在问题截图或日志中包含：
+按当前文件无法安装。恢复后的包会导入的库包括 `pandas`、`numpy`、`pydantic`、`pydantic-settings`、`PyYAML`、`SQLAlchemy`、`openpyxl`、`plotly`、`Jinja2`、`akshare` 和 `tenacity`。此处没有记录版本。AKShare 需要能访问其公开上游页面，并且品种代码须对照 `futures_rule` 核实；不应把 `CU` 这类根代码直接当成历史行情代码。
 
-- 密码
-- 数据库凭据
-- 邮件凭据
-- 未公开的供应商报价
-- 未经授权的成本明细
+### 快速开始
 
----
+对本目录没有可执行的快速开始。`python -m raw_material_assistant.main` 会失败，因为包目录、`config/` 和 `templates/` 都不存在，命令行正文放在 `price_repository.py` 中。
 
-## 31. 最终说明
+使用前：
 
-这个项目的正确使用方式不是“看到原材料下跌 10%，就要求零件价格下降 10%”。正确流程是：
+1. 把每个模块放回它实际导入的路径（`raw_material_assistant.models`、`.config`、`.data_sources`、`.services`、`.reports`、`templates/`）。
+2. 让材料数据指向 `config/materials.yaml`，阈值指向 `config/settings.yaml`。在磁盘上，这两份文本分别是 `settings.yaml` 和 `suppliers.yaml.example`。
+3. 在 `fetch-prices` 之前用 `discover-instruments` 确认合约或连续合约代码。材料目录不会猜测代码。
+4. 除非演示数据被明确标记，否则保持 `DEMO_MODE` 为 false。默认值就是 false；下载失败时，源代码不会编造价格历史。
 
-1. 验证市场数据。
-2. 确认材料和指标匹配程度。
-3. 区分单合约、主力合约和连续合约。
-4. 统一币种和单位。
-5. 计算市场价格变化。
-6. 结合材料成本占比、重量、废料率和传导系数。
-7. 单独评估能源、人工、物流、汇率和库存。
-8. 形成保守、基准和进取谈判目标。
-9. 生成客观、专业、可追溯的邮件草稿。
-10. 由采购人员完成最终判断和发送。
+### 说明
 
-所有分析结果均应被视为采购谈判支持信息，而不是自动成立的供应商降价义务。
+- 市场变动只是指标。供应商成本还取决于牌号、采购时点、库存、套保、汇率、加工、能源、人工、物流和利润。成本函数已经写明这一点。
+- 币种和单位必须先换算，再代入同一个公式。重量法期望的是每千克价格变化。每吨报价需要先换算；代码不会自动完成这一步。
+- 连续合约：`email_en_cooperative.txt.j2` 按成交量选择主力，并用加法后复权构造序列，同时记录换月日期、旧合约、新合约和跳空。若数据源已经提供连续序列，应优先使用并记录接口名称。无法解释换月时，不应给出强结论。
+- 邮件输出是草稿，由采购人员修改后手工发送。
+- 不要提交 `.env`、下载的行情、供应商工作簿；若二进制 `__init__.py` 含有业务数据，也不要提交。
+- `cache_ttl_hours` 会被加载，但本检出中的其他片段没有使用它。
